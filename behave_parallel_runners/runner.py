@@ -1,14 +1,17 @@
+from threading import Lock
+
 from behave.configuration import Configuration
 from behave.model import Feature, Step
 from behave.runner import ITestRunner, Runner as BehaveRunner
 from behave.runner import Context
 from behave.formatter._registry import make_formatters
 from behave.runner_util import PathManager
-from behave.step_registry import registry as the_step_registry
+from behave.runner import the_step_registry as behave_step_registry
 
 from .pool import PoolExecutor
 from .task import FeatureTaskAllocator, TaskAllocator
-from .worker import ThreadWorker, WorkerPoolExecutor
+from .workers import WorkerPoolExecutor
+from .workers.thread import ThreadWorker
 
 
 class WorkerRunner(BehaveRunner):
@@ -59,9 +62,9 @@ class WorkerRunner(BehaveRunner):
 
         # Create fresh context for this worker and preload hooks/steps
         self.context = Context(self)
+        self.step_registry = self.step_registry or behave_step_registry
         self.load_hooks()
         self.load_step_definitions()
-        self.step_registry = self.step_registry or the_step_registry
 
         # Initialize formatters once per worker
         stream_openers = self.config.outputs
@@ -85,7 +88,7 @@ class WorkerRunner(BehaveRunner):
                 self.feature = feature
                 for formatter in self.formatters:
                     formatter.uri(feature.filename)
-                    
+
                 is_failed = feature.run(self)
             except KeyboardInterrupt:
                 self.abort(reason="KeyboardInterrupt")
@@ -141,6 +144,7 @@ class ParallelRunner(ITestRunner):
     task_allocator: TaskAllocator
     worker_pool_executor: WorkerPoolExecutor
     runner_pool_executor: WorkerRunnerPoolExecutor
+    lock: Lock = Lock()
 
     def __init__(
         self,
@@ -156,19 +160,25 @@ class ParallelRunner(ITestRunner):
 
     def run(self) -> bool:
         with PathManager():
+            self._do_runner_work_by_all_workers("setup")
             while not (
                 self.task_allocator.empty() and self.worker_pool_executor.done()
             ):
-                if not self.task_allocator.empty():
-                    for index, worker in enumerate(self.worker_pool_executor):
-                        if worker.done():
-                            runner = self.runner_pool_executor[index]
-                            runner.setup()
-                            feature = self.task_allocator.allocate(index)
-                            worker.do(runner.run_feature, feature)
-            for runner in self.runner_pool_executor:
-                runner.teardown()
+                with self.lock:
+                    if not self.task_allocator.empty():
+                        for index, worker in enumerate(self.worker_pool_executor):
+                            if worker.done():
+                                runner = self.runner_pool_executor[index]
+                                feature = self.task_allocator.allocate(index)
+                                worker.do(runner.run_feature, feature)
+            self._do_runner_work_by_all_workers("teardown")
+            self.worker_pool_executor.join(timeout=30)
             return any(runner.is_failed for runner in self.runner_pool_executor)
+
+    def _do_runner_work_by_all_workers(self, method_name: str, *args, **kwargs):
+        for index, worker in enumerate(self.worker_pool_executor):
+            runner = self.runner_pool_executor[index]
+            worker.do(getattr(runner, method_name), *args, **kwargs)
 
     @property
     def undefined_steps(self) -> list[Step]:
