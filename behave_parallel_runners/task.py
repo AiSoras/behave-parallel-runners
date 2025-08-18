@@ -1,6 +1,7 @@
+import os
 from abc import ABC, abstractmethod
 from collections import deque
-import os
+from typing import Optional
 
 from behave.model import Feature
 from behave.configuration import Configuration
@@ -135,7 +136,7 @@ class TaskAllocator(ABC):
         self._feature_finder = FeatureFinder(config)
 
     @abstractmethod
-    def allocate(self, job_number: int) -> Feature:
+    def allocate(self, job_number: int) -> Optional[Feature]:
         pass
 
     @abstractmethod
@@ -151,10 +152,9 @@ class FeatureTaskAllocator(TaskAllocator):
         super().__init__(config)
         self._features = deque(self._feature_finder.get_all_features())
 
-    def allocate(self, _: int) -> Feature:
-        if self.empty():
-            raise IndexError("No more features to allocate")
-        return self._features.popleft()
+    def allocate(self, _: int) -> Optional[Feature]:
+        if not self.empty():
+            return self._features.popleft()
 
     def empty(self) -> bool:
         return len(self._features) == 0
