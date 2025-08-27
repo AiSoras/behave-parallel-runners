@@ -13,15 +13,13 @@ from ..pool import PoolExecutor
 
 
 class WorkerRunner(BehaveRunner):
-    """Runner subclass for executing features inside a worker
-    (thread/process).
+    """Подкласс Runner для выполнения фичей внутри воркера (потока/процесса)
 
-    Behaviour:
-    - Initializes one `Context` per worker (created once in `start()`).
-    - Loads hooks and step definitions once.
-    - Exposes `run_feature()` to execute features dynamically, one by one.
-    - `finish()` finalizes the run (after_all, cleanups, formatter close,
-      reporter end).
+    Поведение:
+    - Создает один `Context` на воркер (инициализируется один раз в `setup()`)
+    - Загружает хуки и определения шагов один раз
+    - Предоставляет `run_feature()` для динамического выполнения фичей
+    - `teardown()` завершает выполнение (after_all, очистка, закрытие форматтера)
     """
 
     _is_started: bool
@@ -38,6 +36,7 @@ class WorkerRunner(BehaveRunner):
 
     @property
     def index(self) -> int:
+        """Индекс воркера"""
         return self._index
 
     def __str__(self):
@@ -47,36 +46,36 @@ class WorkerRunner(BehaveRunner):
         return "self[%s]" % self.__str__()
 
     def setup(self) -> None:
-        """Prepare the worker runner once per worker.
+        """Подготовка воркера (выполняется один раз на воркер)
 
-        - Setup paths
-        - Create `Context`
-        - Load hooks and step definitions
-        - Initialize formatters
-        - Run `before_all`
+        - Настройка путей
+        - Создание `Context`
+        - Загрузка хуков и определений шагов
+        - Инициализация форматтеров
+        - Вызов `before_all`
         """
         if self._is_started:
             return
-        # Setup import paths and base_dir similar to Behave's `run()`
+        # Настройка путей и base_dir аналогично Behave's `run()`
         self.setup_paths()
 
-        # Create fresh context for this worker and preload hooks/steps
+        # Создание нового контекста для этого воркера и предварительная загрузка хуков/шагов
         self.context = Context(self)
         self.step_registry = self.step_registry or behave_step_registry
         self.load_hooks()
         self.load_step_definitions()
 
-        # Initialize formatters once per worker
+        # Инициализация форматтеров один раз на воркер
         stream_openers = self.config.outputs
         self.formatters = make_formatters(self.config, stream_openers)
 
-        # Run before_all hook once per worker
+        # Вызов хука before_all один раз на воркер
         self.hook_failures = 0
         self.run_hook("before_all")
         self._is_started = True
 
     def run_feature(self, feature: Optional[Feature]) -> None:
-        """Run a single Feature with the worker's context"""
+        """Выполнить одну фичу с контекстом воркера"""
         self.setup()
 
         if feature is None:
@@ -101,7 +100,7 @@ class WorkerRunner(BehaveRunner):
         self._is_failed |= is_failed
 
     def teardown(self) -> None:
-        """Finalize the worker run"""
+        """Завершить работу воркера"""
         if not self._is_started or self._is_finished:
             return
         cleanups_failed = False
@@ -130,6 +129,7 @@ class WorkerRunner(BehaveRunner):
 
     @property
     def is_failed(self) -> bool:
+        """Флаг, указывающий на наличие ошибок"""
         return self._is_failed
 
 
@@ -148,21 +148,26 @@ class Worker(ABC):
 
     @property
     def runner(self) -> WorkerRunner:
+        """Получить экземпляр Runner"""
         return self._runner
 
     @property
     def index(self) -> int:
+        """Индекс воркера"""
         return self.runner.index
 
     @abstractmethod
     def run_feature(self, feature: Optional[Feature]) -> None:
+        """Абстрактный метод для выполнения фичи"""
         pass
 
     @abstractmethod
     def done(self) -> bool:
+        """Проверить завершение работы воркера"""
         pass
 
     def shutdown(self):
+        """Метод завершения работы"""
         pass
 
 
@@ -172,6 +177,7 @@ class WorkerPoolExecutor(PoolExecutor[Worker]):
         super().__init__(config, worker_class)
 
     def done(self) -> bool:
+        """Проверить завершение всех воркеров"""
         for worker in self:
             if not worker.done():
                 return False

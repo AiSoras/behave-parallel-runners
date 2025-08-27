@@ -11,43 +11,53 @@ from behave.exception import ConfigError
 
 
 class FeatureFinder:
+    """Поиск и настройка путей к фичам (feature-файлам)"""
+
     _config: Configuration
 
     def __init__(self, config: Configuration):
         self._config = config
 
     def _setup_paths(self, path_manager: PathManager):
+        """Настройка путей для выполнения тестов
+
+        - Определяет базовый каталог
+        - Проверяет наличие нужных директорий и файлов
+        - Обрабатывает ошибки конфигурации
+        """
         # pylint: disable=too-many-branches, too-many-statements
         if self._config.paths:
             if self._config.verbose:
                 print(
-                    "Supplied path:",
+                    "Указанный путь:",
                     ", ".join('"%s"' % path for path in self._config.paths),
                 )
             first_path = self._config.paths[0]
             if hasattr(first_path, "filename"):
-                # -- BETTER: isinstance(first_path, FileLocation):
                 first_path = first_path.filename
             base_dir = first_path
             if base_dir.startswith("@"):
-                # -- USE: behave @features.txt
                 base_dir = base_dir[1:]
                 file_locations = self.feature_locations()
                 if file_locations:
                     base_dir = os.path.dirname(file_locations[0].filename)
             base_dir = os.path.abspath(base_dir)
 
-            # supplied path might be to a feature file
+            # Если указанный путь является файлом, используем его директорию
             if os.path.isfile(base_dir):
                 if self._config.verbose:
-                    print("Primary path is to a file so using its directory")
+                    print("Основной путь указывает на файл, используем его директорию")
                 base_dir = os.path.dirname(base_dir)
         else:
             if self._config.verbose:
-                print('Using default path "{}"'.format(Runner.DEFAULT_DIRECTORY))
+                print(
+                    'Используется стандартный путь "{}"'.format(
+                        Runner.DEFAULT_DIRECTORY
+                    )
+                )
             base_dir = os.path.abspath(Runner.DEFAULT_DIRECTORY)
 
-        # Get the root. This is not guaranteed to be "/" because Windows.
+        # Получаем корневую директорию (учитываем Windows)
         root_dir = path_getrootdir(base_dir)
         new_base_dir = base_dir
         steps_dir = self._config.steps_dir
@@ -55,8 +65,9 @@ class FeatureFinder:
 
         while True:
             if self._config.verbose:
-                print("Trying base directory:", new_base_dir)
+                print("Проверяем директорию:", new_base_dir)
 
+            # Ищем директорию с шагами или файлом окружения
             if os.path.isdir(os.path.join(new_base_dir, steps_dir)):
                 break
             if os.path.isfile(os.path.join(new_base_dir, environment_file)):
@@ -70,37 +81,38 @@ class FeatureFinder:
             if self._config.verbose:
                 if not self._config.paths:
                     print(
-                        'ERROR: Could not find "%s" directory. '
-                        "Please specify where to find your features." % steps_dir
+                        'ОШИБКА: Не найдена директория "%s". '
+                        "Укажите, где находятся ваши фичи." % steps_dir
                     )
                 else:
                     print(
-                        'ERROR: Could not find "%s" directory in your '
-                        'specified path "%s"' % (steps_dir, base_dir)
+                        'ОШИБКА: Не найдена директория "%s" в указанном '
+                        'пути "%s"' % (steps_dir, base_dir)
                     )
 
-            message = "No %s directory in %r" % (steps_dir, base_dir)
+            message = "Директория %s не найдена в %r" % (steps_dir, base_dir)
             raise ConfigError(message)
 
         base_dir = new_base_dir
         self._config.base_dir = base_dir
 
-        for dirpath, dirnames, filenames in os.walk(base_dir, followlinks=True):
+        # Проверяем наличие feature-файлов
+        for _, _, filenames in os.walk(base_dir, followlinks=True):
             if [fn for fn in filenames if fn.endswith(".feature")]:
                 break
         else:
             if self._config.verbose:
                 if not self._config.paths:
                     print(
-                        'ERROR: Could not find any "<name>.feature" files. '
-                        "Please specify where to find your features."
+                        'ОШИБКА: Не найдены файлы "<name>.feature". '
+                        "Укажите, где находятся ваши фичи."
                     )
                 else:
                     print(
-                        'ERROR: Could not find any "<name>.feature" files '
-                        'in your specified path "%s"' % base_dir
+                        'ОШИБКА: Не найдены файлы "<name>.feature" '
+                        'в указанном пути "%s"' % base_dir
                     )
-            raise ConfigError("No feature files in %r" % base_dir)
+            raise ConfigError("Фичи не найдены в %r" % base_dir)
 
         self.base_dir = base_dir
         path_manager.add(base_dir)
@@ -111,6 +123,7 @@ class FeatureFinder:
             path_manager.add(os.getcwd())
 
     def _find_feature_location(self) -> list[str]:
+        """Поиск местоположений фичей"""
         return [
             filename
             for filename in collect_feature_locations(self._config.paths)
@@ -118,6 +131,7 @@ class FeatureFinder:
         ]
 
     def get_all_features(self) -> list[Feature]:
+        """Получить список всех фичей из указанных путей"""
         path_manager = PathManager()
         with path_manager:
             self._setup_paths(path_manager)
@@ -127,6 +141,7 @@ class FeatureFinder:
 
 
 class TaskAllocator(ABC):
+    """Абстрактный класс для распределения задач между воркерами"""
 
     _config: Configuration
     _feature_finder: FeatureFinder
@@ -137,14 +152,17 @@ class TaskAllocator(ABC):
 
     @abstractmethod
     def allocate(self, job_number: int) -> Optional[Feature]:
+        """Распределить задачу (фичу) для указанного номера воркера"""
         pass
 
     @abstractmethod
     def empty(self) -> bool:
+        """Проверить, остались ли еще нераспределенные задачи"""
         pass
 
 
 class FeatureTaskAllocator(TaskAllocator):
+    """Реализация распределителя задач с использованием очереди"""
 
     _features: deque[Feature]
 
@@ -153,8 +171,10 @@ class FeatureTaskAllocator(TaskAllocator):
         self._features = deque(self._feature_finder.get_all_features())
 
     def allocate(self, _: int) -> Optional[Feature]:
+        """Выдать следующую фичу из очереди"""
         if not self.empty():
             return self._features.popleft()
 
     def empty(self) -> bool:
+        """Проверить, пустая ли очередь задач"""
         return len(self._features) == 0
