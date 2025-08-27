@@ -1,7 +1,9 @@
 import os
 from abc import ABC, abstractmethod
-from collections import deque
+from collections import deque, defaultdict
 from typing import Optional
+from copy import deepcopy
+from sortedcontainers import SortedDict
 
 from behave.model import Feature
 from behave.configuration import Configuration
@@ -162,7 +164,7 @@ class TaskAllocator(ABC):
 
 
 class FeatureTaskAllocator(TaskAllocator):
-    """Реализация распределителя задач с использованием очереди"""
+    """Реализация распределителя задач с использованием очереди фич"""
 
     _features: deque[Feature]
 
@@ -178,3 +180,88 @@ class FeatureTaskAllocator(TaskAllocator):
     def empty(self) -> bool:
         """Проверить, пустая ли очередь задач"""
         return len(self._features) == 0
+
+
+class ScenarioTaskAllocator(TaskAllocator):
+    """Реализация распределителя задач с использованием очереди сценариев"""
+
+    _features: deque[Feature]
+
+    def __init__(self, config: Configuration):
+        super().__init__(config)
+        self._features = self._get_splitted_features_by_scenario()
+
+    def _get_splitted_features_by_scenario(self) -> deque[Feature]:
+        queue = deque()
+        for feature in self._feature_finder.get_all_features():
+            scenarios = feature.scenarios
+            feature.scenarios = []
+            feature.run_items = []
+            for scenario in scenarios:
+                copied_feature = deepcopy(feature)
+                copied_feature.add_scenario(scenario)
+                queue.append(copied_feature)
+        return queue
+
+    def allocate(self, _: int) -> Optional[Feature]:
+        """Выдать следующую фичу из очереди"""
+        if not self.empty():
+            return self._features.popleft()
+
+    def empty(self) -> bool:
+        """Проверить, пустая ли очередь задач"""
+        return len(self._features) == 0
+
+
+class DirectoryTaskAllocator(TaskAllocator):
+    """Распределитель задач, который группирует фичи по директориям и выдает их воркерам.
+
+    Каждая директория полностью выполняется одним воркером. Фичи внутри директории
+    распределяются последовательно.
+    """
+
+    def __init__(self, config: Configuration):
+        super().__init__(config)
+        # Очередь директорий (каждая директория содержит свой список фич)
+        self._features = self._group_features_by_dir()
+        # Контекст воркеров: {id_воркера: очередь фич из его директории}
+        self._worker_context = defaultdict(deque)
+
+    def _group_features_by_dir(self) -> deque[deque[Feature]]:
+        """Группирует фичи по директориям и возвращает очередь директорий."""
+        # Используем SortedDict для детерминированной сортировки директорий
+        dirs = SortedDict()
+
+        # Группируем фичи по директориям
+        for feature in self._feature_finder.get_all_features():
+            # Нормализуем путь: корневые файлы попадают в директорию "."
+            directory = os.path.dirname(feature.filename) or "."
+            dirs.setdefault(directory, deque()).append(feature)
+
+        # Преобразуем SortedDict.values() в deque для эффективного pop(0)
+        return deque(dirs.values())
+
+    def allocate(self, index: int) -> Optional[Feature]:
+        """Выдает следующую фичу для воркера с учетом директорий.
+
+        1. Если воркер еще не получил свою директорию - назначает ее.
+        2. Возвращает первую фичу из очереди воркера.
+        3. Возвращает None, если больше нет фич.
+        """
+        # Если у воркера еще нет фич, но есть нераспределенные директории
+        if not self._worker_context[index] and not self.empty():
+            self._worker_context[index] = self._features.popleft()
+
+        # Возвращаем следующую фичу из контекста воркера
+        return (
+            self._worker_context[index].popleft()
+            if self._worker_context[index]
+            else None
+        )
+
+    def empty(self) -> bool:
+        """Проверяет, все ли фичи были распределены."""
+        # Учитываем как оставшиеся директории, так и текущие задания воркеров
+        return len(self._features) == 0 and all(
+            not context for context in self._worker_context.values()
+        )

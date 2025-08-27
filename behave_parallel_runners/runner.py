@@ -4,9 +4,8 @@ from behave.model import Step
 from behave.runner import ITestRunner
 from behave.runner_util import PathManager
 
-from .task import FeatureTaskAllocator, TaskAllocator
+from .task import TaskAllocator
 from .workers import WorkerPoolExecutor
-from .workers.thread import ThreadWorker
 
 
 class ParallelRunner(ITestRunner):
@@ -67,23 +66,3 @@ class ParallelRunner(ITestRunner):
             for worker in self.worker_pool_executor
             for step in worker.runner.undefined_steps
         ]
-
-
-class FeatureParallelRunner(ParallelRunner):
-    """Реализация параллельного исполнителя для выполнения фичей"""
-
-    def __init__(self, config: Configuration):
-        """Инициализация исполнителя с конкретными реализациями компонентов
-
-        Args:
-            config: Конфигурация из behave
-        """
-        super().__init__(
-            config=config,
-            task_allocator=FeatureTaskAllocator(config),
-            worker_pool_executor=WorkerPoolExecutor(config, ThreadWorker),
-        )
-
-
-# Регистрация исполнителя в системе behave
-ITestRunner.register(FeatureParallelRunner)
