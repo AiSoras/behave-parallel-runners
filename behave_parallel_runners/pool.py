@@ -50,7 +50,7 @@ class PoolExecutor(ABC, Generic[T]):
         """
         return self._pool[index]
 
-    def __iter__(self) -> Generator[T]:
+    def __iter__(self) -> Generator[T, None, None]:
         """Итератор по элементам пула
 
         Yields:

@@ -1,16 +1,19 @@
 import os
 from typing import Optional
 from multiprocessing import Process, JoinableQueue
+from queue import Empty
+from logging import getLogger
 
 from behave.model import Feature
 from behave.configuration import Configuration
 
-from . import Worker
+from . import QUEUE_WAIT_TIMEOUT_IN_SEC, WORKER_TERMINATE_TIMEOUT_IN_SEC, Worker
+
+log = getLogger(__name__)
 
 
 class ProcessWorker(Worker):
-    """Реализация воркера на основе отдельного процесса (multiprocessing)
-
+    """Реализация воркера на основе отдельного процесса (multiprocessing).
     Основные функции:
     - Выполнение фичей в изолированном процессе
     - Использование очереди задач для управления выполнением
@@ -21,71 +24,77 @@ class ProcessWorker(Worker):
     _task_queue: JoinableQueue
 
     def __init__(self, config: Configuration, index: int):
-        """Инициализация воркера с новым процессом
-
+        """Инициализация воркера с новым процессом.
         Args:
-            config: Конфигурация из behave
+            config: Конфигурация из Behave
             index: Индекс воркера
         """
         super().__init__(config, index)
         self._process = Process(
             target=self._process_loop,
-            args=(os.environ,),  # Передаем текущие переменные окружения
+            args=(os.environ.copy(),),
             name=str(self),
-            daemon=True,  # Демон-процесс завершится при выходе из основного
+            daemon=True,
         )
         self._task_queue = JoinableQueue()
         self._process.start()
 
     def run_feature(self, feature: Optional[Feature]) -> None:
-        """Добавить фичу в очередь задач
-
+        """Добавляем фичу в очередь задач.
         Args:
             feature: Объект Feature для выполнения или None для завершения
         """
+        if not self.is_alive():
+            log.warning(
+                f"{str(self)} не активен. Feature '{feature.name}' не будет выполнена"
+            )
+            return
         self._task_queue.put_nowait(feature)
 
     def done(self) -> bool:
-        """Проверить завершение работы процесса
+        return self._task_queue._unfinished_tasks._semlock._is_zero()
 
-        Returns:
-            True, если процесс завершил работу или очередь пуста
-        """
-        return (
-            not self._process.is_alive()  #
-            or self._task_queue._unfinished_tasks._semlock._is_zero()
-        )
+    def is_alive(self) -> bool:
+        return self._process.is_alive()
 
     def shutdown(self):
-        """Завершить работу воркера
-
-        Отправляет сигнал остановки и ожидает завершения процесса
+        """Завершение работы воркера.
+        Отправляет сигнал завершения и ждёт окончания процесса с таймаутом.
         """
-        if self._process.is_alive():
-            self._task_queue.put(None)  # Сигнал завершения
-            while not self.done():
-                pass
-            self._process.terminate()
-            self._process.join()
+        log.debug(f"{str(self)}: запущено завершение работы")
+        if self.is_alive():
+            self._task_queue.put_nowait(None)  # Сигнал завершения
+            self._process.join(timeout=WORKER_TERMINATE_TIMEOUT_IN_SEC)
+            if self.is_alive():
+                log.debug(f"{str(self)} все еще активен. Принудительное завершение...")
+                self._process.terminate()
+                self._process.join(timeout=WORKER_TERMINATE_TIMEOUT_IN_SEC)
         self._task_queue.close()
+        log.debug(f"{str(self)}: завершение работы выполнено")
+
+    def setup_runtime(self):
+        """Доп настройка окружения в каждом процессе воркера (при необходимости)
+        Поведение определяется в классе-наследнике"""
+        pass
 
     def _process_loop(self, envs):
-        """Цикл работы процесса
-
-        Инициализирует окружение и выполняет задачи из очереди
-
+        """Основной цикл работы воркера.
+        Инициализирует окружение и выполняет задачи из очереди.
         Args:
             envs: Переменные окружения родительского процесса
         """
-        os.environ = envs
-
+        os.environ.update(envs)
+        self.setup_runtime()
         self.runner.config.setup_formats()
-
         while True:
-            feature = self._task_queue.get()
+            try:
+                feature = self._task_queue.get(timeout=QUEUE_WAIT_TIMEOUT_IN_SEC)
 
-            self.runner.run_feature(feature)
-            self._task_queue.task_done()
+                self.runner.run_feature(feature)
+                self._task_queue.task_done()
 
-            if self.runner._is_finished:
-                break
+                if self.runner._is_finished:
+                    break
+
+            except Empty:
+                continue

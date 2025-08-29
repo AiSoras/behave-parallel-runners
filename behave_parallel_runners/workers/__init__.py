@@ -1,3 +1,4 @@
+from os import environ
 from abc import ABC, abstractmethod
 from typing import Optional
 
@@ -10,6 +11,12 @@ from behave.runner import the_step_registry as behave_step_registry
 from behave.configuration import Configuration
 
 from ..pool import PoolExecutor
+
+WORKER_TERMINATE_TIMEOUT_IN_SEC = int(
+    environ.get("WORKER_TERMINATE_TIMEOUT_IN_SEC", 30)
+)
+
+QUEUE_WAIT_TIMEOUT_IN_SEC = WORKER_TERMINATE_TIMEOUT_IN_SEC / 3
 
 
 class WorkerRunner(BehaveRunner):
@@ -56,7 +63,6 @@ class WorkerRunner(BehaveRunner):
         """
         if self._is_started:
             return
-        # Настройка путей и base_dir аналогично Behave's `run()`
         self.setup_paths()
 
         # Создание нового контекста для этого воркера и предварительная загрузка хуков/шагов
@@ -65,7 +71,6 @@ class WorkerRunner(BehaveRunner):
         self.load_hooks()
         self.load_step_definitions()
 
-        # Инициализация форматтеров один раз на воркер
         stream_openers = self.config.outputs
         self.formatters = make_formatters(self.config, stream_openers)
 
@@ -90,8 +95,8 @@ class WorkerRunner(BehaveRunner):
                     formatter.uri(feature.filename)
 
                 is_failed = feature.run(self)
-            except KeyboardInterrupt:
-                self.abort(reason="KeyboardInterrupt")
+            except Exception as ex:
+                self.abort(reason=ex.__class__.__name__)
                 is_failed = True
 
         for reporter in self.config.reporters:
@@ -166,6 +171,10 @@ class Worker(ABC):
         """Проверить завершение работы воркера"""
         pass
 
+    @abstractmethod
+    def is_alive(self) -> bool:
+        pass
+
     def shutdown(self):
         """Метод завершения работы"""
         pass
@@ -178,10 +187,10 @@ class WorkerPoolExecutor(PoolExecutor[Worker]):
 
     def done(self) -> bool:
         """Проверить завершение всех воркеров"""
-        for worker in self:
-            if not worker.done():
-                return False
-        return True
+        return all(worker.done() for worker in self)
+
+    def is_alive(self) -> bool:
+        return any(worker.is_alive() for worker in self)
 
     def __enter__(self) -> "WorkerPoolExecutor":
         return self

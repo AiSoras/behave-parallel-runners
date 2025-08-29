@@ -1,4 +1,6 @@
 from time import sleep
+from logging import getLogger
+
 from behave.configuration import Configuration
 from behave.model import Step
 from behave.runner import ITestRunner
@@ -6,6 +8,8 @@ from behave.runner_util import PathManager
 
 from .task import TaskAllocator
 from .workers import WorkerPoolExecutor
+
+log = getLogger(__name__)
 
 
 class ParallelRunner(ITestRunner):
@@ -44,18 +48,18 @@ class ParallelRunner(ITestRunner):
         Returns:
             True, если произошли ошибки, иначе False
         """
+        log.debug("Запуск в %s исполнителя(-ей)", self.config.jobs)
         with PathManager():
             with self.worker_pool_executor as pool:
-                # Основной цикл выполнения
-                while not (self.task_allocator.empty() and pool.done()):
+                while pool.is_alive() and not (
+                    self.task_allocator.empty() and pool.done()
+                ):
                     for index, worker in enumerate(pool):
-                        if worker.done():
-                            # Назначаем новую задачу готовому воркеру
+                        if worker.is_alive() and worker.done():
                             feature = self.task_allocator.allocate(index)
                             worker.run_feature(feature)
-                    # Минимальная пауза для предотвращения перегрузки CPU
-                    sleep(0.05)
-            # Проверяем наличие ошибок во всех воркерах
+                    sleep(0.1)  # Минимальная пауза для предотвращения перегрузки CPU
+            log.debug("Выполнение сценариев завершено")
             return any(worker.runner.is_failed for worker in self.worker_pool_executor)
 
     @property

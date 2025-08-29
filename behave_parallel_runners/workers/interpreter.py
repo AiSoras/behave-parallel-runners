@@ -1,7 +1,9 @@
 import sys
+from logging import getLogger
 
 from . import Worker
 
+log = getLogger(__name__)
 
 if sys.version_info >= (3, 14):
 
@@ -21,6 +23,7 @@ if sys.version_info >= (3, 14):
         """
 
         _interpreter: Interpreter
+        _is_call_failed: bool
 
         def __init__(self, config: Configuration, index: int):
             """Инициализация воркера с новым интерпретатором
@@ -31,6 +34,7 @@ if sys.version_info >= (3, 14):
             """
             super().__init__(config, index)
             self._interpreter = create()
+            self._is_call_failed = False
 
         def run_feature(self, feature: Optional[Feature]) -> None:
             """Выполнить фичу в отдельном интерпретаторе
@@ -38,7 +42,16 @@ if sys.version_info >= (3, 14):
             Args:
                 feature: Объект Feature для выполнения или None для завершения
             """
-            self._interpreter.call(self.runner.run_feature, feature)
+            if not self.is_alive():
+                log.warning(
+                    f"{str(self)} не активен. Feature '{feature.name}' не будет выполнена"
+                )
+                return
+
+            try:
+                self._interpreter.call(self.runner.run_feature, feature)
+            except Exception:
+                self._is_call_failed = True
 
         def done(self) -> bool:
             """Проверить завершение работы интерпретатора
@@ -47,6 +60,9 @@ if sys.version_info >= (3, 14):
                 True, если интерпретатор завершил работу
             """
             return not self._interpreter.is_running()
+
+        def is_alive(self) -> bool:
+            return not self._is_call_failed
 
         def shutdown(self) -> None:
             """Завершить работу воркера

@@ -1,11 +1,14 @@
 from typing import Optional
 from threading import Thread
-from queue import Queue
+from queue import Queue, Empty
+from logging import getLogger
 
 from behave.model import Feature
 from behave.configuration import Configuration
 
-from . import Worker
+from . import QUEUE_WAIT_TIMEOUT_IN_SEC, WORKER_TERMINATE_TIMEOUT_IN_SEC, Worker
+
+log = getLogger(__name__)
 
 
 class ThreadWorker(Worker):
@@ -42,15 +45,19 @@ class ThreadWorker(Worker):
         Args:
             feature: Объект Feature для выполнения или None для завершения
         """
+        if not self.is_alive():
+            log.warning(
+                f"{str(self)} не активен. Feature '{feature.name}' не будет выполнена"
+            )
+            return
+
         self._task_queue.put_nowait(feature)
 
     def done(self) -> bool:
-        """Проверить завершение работы воркера
+        return self._task_queue.unfinished_tasks == 0
 
-        Returns:
-            True, если поток завершил работу или очередь пуста
-        """
-        return not self._thread.is_alive() or self._task_queue.unfinished_tasks == 0
+    def is_alive(self) -> bool:
+        return self._thread.is_alive()
 
     def shutdown(self):
         """Завершить работу воркера
@@ -58,7 +65,7 @@ class ThreadWorker(Worker):
         Отправляет сигнал остановки и ждет завершения потока
         """
         self.run_feature(None)
-        self._thread.join()
+        self._thread.join(timeout=WORKER_TERMINATE_TIMEOUT_IN_SEC)
         self._task_queue.shutdown()
 
     def _thread_loop(self):
@@ -67,10 +74,11 @@ class ThreadWorker(Worker):
         Постоянно получает задачи из очереди и выполняет их
         """
         while True:
-            feature = self._task_queue.get()
-
-            self.runner.run_feature(feature)
-            self._task_queue.task_done()
-
-            if self.runner._is_finished:
-                break
+            try:
+                feature = self._task_queue.get(timeout=QUEUE_WAIT_TIMEOUT_IN_SEC)
+                self.runner.run_feature(feature)
+                self._task_queue.task_done()
+                if self.runner._is_finished:
+                    break
+            except Empty:
+                continue

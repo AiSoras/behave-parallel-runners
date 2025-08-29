@@ -238,7 +238,6 @@ class DirectoryTaskAllocator(TaskAllocator):
             directory = os.path.dirname(feature.filename) or "."
             dirs.setdefault(directory, deque()).append(feature)
 
-        # Преобразуем SortedDict.values() в deque для эффективного pop(0)
         return deque(dirs.values())
 
     def allocate(self, index: int) -> Optional[Feature]:
