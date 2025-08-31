@@ -194,12 +194,33 @@ class ScenarioTaskAllocator(TaskAllocator):
     def _get_splitted_features_by_scenario(self) -> deque[Feature]:
         queue = deque()
         for feature in self._feature_finder.get_all_features():
+            rules = feature.rules
             scenarios = feature.scenarios
+
+            # Обнуляем перед выполнением копии
+            feature.rules = []
             feature.scenarios = []
             feature.run_items = []
+
+            for rule in rules:
+                rule_scenarios = rule.scenarios
+                rule.scenarios = []
+                rule.run_items = []
+
+                for rule_scenario in rule_scenarios:
+                    copied_feature = deepcopy(feature)
+                    copied_rule = deepcopy(rule)
+
+                    copied_feature.add_rule(copied_rule)
+                    copied_rule.add_scenario(rule_scenario)
+
+                    queue.append(copied_feature)
+
             for scenario in scenarios:
                 copied_feature = deepcopy(feature)
+
                 copied_feature.add_scenario(scenario)
+
                 queue.append(copied_feature)
         return queue
 
