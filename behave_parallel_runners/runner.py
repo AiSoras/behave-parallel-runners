@@ -1,3 +1,4 @@
+from os import environ
 from time import sleep
 from logging import getLogger
 
@@ -10,6 +11,8 @@ from .task import TaskAllocator
 from .workers import WorkerPoolExecutor
 
 log = getLogger(__name__)
+
+RUNNER_LOOP_INTERVAL_IN_SEC = float(environ.get("RUNNER_LOOP_INTERVAL_IN_SEC", 0.05))
 
 
 class ParallelRunner(ITestRunner):
@@ -58,7 +61,9 @@ class ParallelRunner(ITestRunner):
                         if worker.is_alive() and worker.done():
                             feature = self.task_allocator.allocate(index)
                             worker.run_feature(feature)
-                    sleep(0.1)  # Минимальная пауза для предотвращения перегрузки CPU
+                    sleep(
+                        RUNNER_LOOP_INTERVAL_IN_SEC
+                    )  # Пауза для предотвращения перегрузки CPU
             log.debug("Выполнение сценариев завершено")
             return any(worker.runner.is_failed for worker in self.worker_pool_executor)
 

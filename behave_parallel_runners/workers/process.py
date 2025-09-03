@@ -7,7 +7,12 @@ from logging import getLogger
 from behave.model import Feature
 from behave.configuration import Configuration
 
-from . import QUEUE_WAIT_TIMEOUT_IN_SEC, WORKER_TERMINATE_TIMEOUT_IN_SEC, Worker
+from . import (
+    QUEUE_WAIT_TIMEOUT_IN_SEC,
+    WORKER_TERMINATE_TIMEOUT_IN_SEC,
+    Worker,
+    WorkerRunner,
+)
 
 log = getLogger(__name__)
 
@@ -30,13 +35,13 @@ class ProcessWorker(Worker):
             index: Индекс воркера
         """
         super().__init__(config, index)
+        self._task_queue = JoinableQueue()
         self._process = Process(
             target=self._process_loop,
-            args=(os.environ.copy(),),
+            args=(os.environ.copy(), self.runner, self._task_queue),
             name=str(self),
             daemon=True,
         )
-        self._task_queue = JoinableQueue()
         self._process.start()
 
     def run_feature(self, feature: Optional[Feature]) -> None:
@@ -77,7 +82,7 @@ class ProcessWorker(Worker):
         Поведение определяется в классе-наследнике"""
         pass
 
-    def _process_loop(self, envs):
+    def _process_loop(self, envs, runner: WorkerRunner, task_queue: JoinableQueue):
         """Основной цикл работы воркера.
         Инициализирует окружение и выполняет задачи из очереди.
         Args:
@@ -85,15 +90,15 @@ class ProcessWorker(Worker):
         """
         os.environ.update(envs)
         self.setup_runtime()
-        self.runner.config.setup_formats()
+        runner.config.setup_formats()
         while True:
             try:
-                feature = self._task_queue.get(timeout=QUEUE_WAIT_TIMEOUT_IN_SEC)
+                feature = task_queue.get(timeout=QUEUE_WAIT_TIMEOUT_IN_SEC)
 
-                self.runner.run_feature(feature)
-                self._task_queue.task_done()
+                runner.run_feature(feature)
+                task_queue.task_done()
 
-                if self.runner._is_finished:
+                if runner._is_finished:
                     break
 
             except Empty:

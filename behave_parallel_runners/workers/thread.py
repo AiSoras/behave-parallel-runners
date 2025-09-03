@@ -64,9 +64,11 @@ class ThreadWorker(Worker):
 
         Отправляет сигнал остановки и ждет завершения потока
         """
-        self.run_feature(None)
-        self._thread.join(timeout=WORKER_TERMINATE_TIMEOUT_IN_SEC)
-        self._task_queue.shutdown()
+        if self.is_alive():
+            self.run_feature(None)
+            self._thread.join(timeout=WORKER_TERMINATE_TIMEOUT_IN_SEC)
+        if hasattr(self._task_queue, "shutdown"):
+            self._task_queue.shutdown()
 
     def _thread_loop(self):
         """Цикл работы потока
