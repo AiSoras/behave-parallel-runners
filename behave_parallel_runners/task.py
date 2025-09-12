@@ -4,12 +4,15 @@ from collections import deque, defaultdict
 from typing import Optional
 from copy import deepcopy
 from sortedcontainers import SortedDict
+from logging import getLogger
 
-from behave.model import Feature
+from behave.model import Feature, Scenario
 from behave.configuration import Configuration
 from behave.runner_util import parse_features, collect_feature_locations, PathManager
 from behave.runner import path_getrootdir, Runner
 from behave.exception import ConfigError
+
+log = getLogger(__name__)
 
 
 class FeatureFinder:
@@ -19,6 +22,9 @@ class FeatureFinder:
 
     def __init__(self, config: Configuration):
         self._config = config
+
+    def __str__(self) -> str:
+        return self.__class__.__name__
 
     def _setup_paths(self, path_manager: PathManager):
         """Настройка путей для выполнения тестов
@@ -137,9 +143,11 @@ class FeatureFinder:
         path_manager = PathManager()
         with path_manager:
             self._setup_paths(path_manager)
-            return parse_features(
+            features = parse_features(
                 self._find_feature_location(), language=self._config.lang
             )
+            log.info("%s: Найдено %d фичей", self, len(features))
+            return features
 
 
 class TaskAllocator(ABC):
@@ -151,6 +159,9 @@ class TaskAllocator(ABC):
     def __init__(self, config: Configuration):
         self._config = config
         self._feature_finder = FeatureFinder(config)
+
+    def __str__(self) -> str:
+        return self.__class__.__name__
 
     @abstractmethod
     def allocate(self, job_number: int) -> Optional[Feature]:
@@ -170,7 +181,25 @@ class FeatureTaskAllocator(TaskAllocator):
 
     def __init__(self, config: Configuration):
         super().__init__(config)
-        self._features = deque(self._feature_finder.get_all_features())
+        self._features = self._get_runnable_features(config)
+        log.info(
+            "%s: Будет запущено %d фичей (show_skipped=%s)",
+            self,
+            len(self._features),
+            config.show_skipped,
+        )
+
+    def _filter_by_tags(
+        self, config: Configuration, features: list[Feature]
+    ) -> list[Feature]:
+        if not config.show_skipped:
+            return [feature for feature in features if feature.should_run(config)]
+        return features
+
+    def _get_runnable_features(self, config: Configuration) -> deque[Feature]:
+        all_features = self._feature_finder.get_all_features()
+        filtered = self._filter_by_tags(config, all_features)
+        return deque(filtered)
 
     def allocate(self, _: int) -> Optional[Feature]:
         """Выдать следующую фичу из очереди"""
@@ -189,9 +218,17 @@ class ScenarioTaskAllocator(TaskAllocator):
 
     def __init__(self, config: Configuration):
         super().__init__(config)
-        self._features = self._get_splitted_features_by_scenario()
+        self._features = self._get_splitted_features_by_scenario(config)
+        log.info(
+            "%s: Будет запущено %d сценариев (show_skipped=%s)",
+            self,
+            len(self._features),
+            config.show_skipped,
+        )
 
-    def _get_splitted_features_by_scenario(self) -> deque[Feature]:
+    def _get_splitted_features_by_scenario(
+        self, config: Configuration
+    ) -> deque[Feature]:
         queue = deque()
         for feature in self._feature_finder.get_all_features():
             rules = feature.rules
@@ -208,6 +245,9 @@ class ScenarioTaskAllocator(TaskAllocator):
                 rule.run_items = []
 
                 for rule_scenario in rule_scenarios:
+                    if not self._is_scenario_should_run(config, rule_scenario):
+                        continue
+
                     copied_feature = deepcopy(feature)
                     copied_rule = deepcopy(rule)
 
@@ -217,12 +257,18 @@ class ScenarioTaskAllocator(TaskAllocator):
                     queue.append(copied_feature)
 
             for scenario in scenarios:
+                if not self._is_scenario_should_run(config, scenario):
+                    continue
+
                 copied_feature = deepcopy(feature)
-
                 copied_feature.add_scenario(scenario)
-
                 queue.append(copied_feature)
         return queue
+
+    def _is_scenario_should_run(
+        self, config: Configuration, scenario: Scenario
+    ) -> bool:
+        return config.show_skipped or scenario.should_run(config)
 
     def allocate(self, _: int) -> Optional[Feature]:
         """Выдать следующую фичу из очереди"""
@@ -244,17 +290,26 @@ class DirectoryTaskAllocator(TaskAllocator):
     def __init__(self, config: Configuration):
         super().__init__(config)
         # Очередь директорий (каждая директория содержит свой список фич)
-        self._features = self._group_features_by_dir()
+        self._features = self._group_features_by_dir(config)
         # Контекст воркеров: {id_воркера: очередь фич из его директории}
         self._worker_context = defaultdict(deque)
+        log.info(
+            "%s: Будет запущено %d фичей (show_skipped=%s)",
+            self,
+            len(self._features),
+            config.show_skipped,
+        )
 
-    def _group_features_by_dir(self) -> deque[deque[Feature]]:
+    def _group_features_by_dir(self, config: Configuration) -> deque[deque[Feature]]:
         """Группирует фичи по директориям и возвращает очередь директорий."""
         # Используем SortedDict для детерминированной сортировки директорий
         dirs = SortedDict()
 
         # Группируем фичи по директориям
         for feature in self._feature_finder.get_all_features():
+            if config.show_skipped or feature.should_run(config):
+                continue
+
             # Нормализуем путь: корневые файлы попадают в директорию "."
             directory = os.path.dirname(feature.filename) or "."
             dirs.setdefault(directory, deque()).append(feature)

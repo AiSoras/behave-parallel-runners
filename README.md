@@ -9,7 +9,7 @@
 
 ```python
 from behave.configuration import Configuration
-from behave.runner import ITestRunne
+from behave.runner import ITestRunner
 
 from behave_parallel_runners.runner import ParallelRunner
 from behave_parallel_runners.workers import WorkerPoolExecutor

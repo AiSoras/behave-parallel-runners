@@ -49,9 +49,6 @@ class WorkerRunner(BehaveRunner):
     def __str__(self):
         return f"{self.__class__.__name__}-{self.index}"
 
-    def __repr__(self) -> str:
-        return "self[%s]" % self.__str__()
-
     def setup(self) -> None:
         """Подготовка воркера (выполняется один раз на воркер)
 
@@ -147,9 +144,6 @@ class Worker(ABC):
 
     def __str__(self):
         return f"{self.__class__.__name__}-{self.index}"
-
-    def __repr__(self) -> str:
-        return "self[%s]" % self.__str__()
 
     @property
     def runner(self) -> WorkerRunner:
